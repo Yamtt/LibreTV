@@ -67,6 +67,66 @@ describe('subKeyPrefix / keyBelongsToSubscription', () => {
   });
 });
 
+describe('persist rehydrate 容错', () => {
+  it('保留有效条目并丢弃损坏的数组、记录和设置值', () => {
+    const merge = useAppStore.persist.getOptions().merge;
+    expect(merge).toBeTypeOf('function');
+    const restored = merge!({
+      customAPIs: [
+        { key: 'valid', name: '有效源', url: 'https://vod.example.com/api.php' },
+        { key: 2, name: '无效源', url: 'https://bad.example.com' },
+      ],
+      selectedKeys: ['valid', 12],
+      liveSubscriptions: [
+        { url: 'https://live.example.com/list.m3u', fromSubscription: 'https://sub.example.com/list.json' },
+        { url: 42, fromSubscriptions: [] },
+        null,
+      ],
+      liveSelectedUrls: null,
+      liveFavorites: ['https://live.example.com/channel.m3u8', false],
+      liveRecent: [
+        { url: 'https://live.example.com/channel.m3u8', name: '频道', timestamp: 10 },
+        { url: 'https://live.example.com/bad.m3u8', name: 2, timestamp: 11 },
+      ],
+      autoplayNext: 'yes',
+      imageProxyMode: {},
+      sourceHealth: [],
+      qualityMap: { good: { from: 'play', timestamp: 12 }, bad: { from: 'other', timestamp: 13 } },
+      settings: [],
+      sources: {},
+      favorites: 3,
+      continueWatching: null,
+      searchHistory: false,
+    }, store());
+
+    expect(restored.customAPIs.map((source) => source.key)).toEqual(['valid']);
+    expect(restored.selectedKeys).toEqual(['valid']);
+    expect(restored.liveSubscriptions).toEqual([{
+      url: 'https://live.example.com/list.m3u',
+      fromSubscriptions: ['https://sub.example.com/list.json'],
+    }]);
+    expect(restored.liveSelectedUrls).toEqual([]);
+    expect(restored.liveFavorites).toEqual(['https://live.example.com/channel.m3u8']);
+    expect(restored.liveRecent).toEqual([
+      { url: 'https://live.example.com/channel.m3u8', name: '频道', timestamp: 10 },
+    ]);
+    expect(restored.autoplayNext).toBe(true);
+    expect(restored.imageProxyMode).toBe('direct');
+    expect(restored.sourceHealth).toEqual({});
+    expect(restored.qualityMap).toEqual({ good: { from: 'play', timestamp: 12 } });
+    expect(restored).not.toHaveProperty('settings');
+    expect(restored).not.toHaveProperty('favorites');
+  });
+
+  it('非对象快照不会覆盖 store 默认值', () => {
+    const merge = useAppStore.persist.getOptions().merge;
+    const restored = merge!(null, store());
+    expect(restored.liveFavorites).toEqual([]);
+    expect(restored.liveRecent).toEqual([]);
+    expect(restored.imageProxyMode).toBe('direct');
+  });
+});
+
 describe('订阅同步的 store 语义', () => {
   it('同步导入点播源并自动勾选；再次同步整体替换', () => {
     const url = 'https://a.example.com/list.json';
