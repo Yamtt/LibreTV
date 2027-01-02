@@ -9,11 +9,10 @@ import { EmptyState, LoadingState } from './states';
 import { Icon } from './icon';
 import { SmartImage } from './smart-image';
 import {
-  db,
   clearAllHistory,
+  loadHistory,
   removeHistory,
   upsertHistory,
-  MAX_HISTORY,
   type HistoryEntry,
 } from '@/lib/db';
 import { buildWatchUrl, cn, formatRelativeTime, formatTime } from '@/lib/utils';
@@ -31,10 +30,7 @@ const VISIBLE_LIMIT = 50;
 
 export function HistoryPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   // 全量读取（上限即 DB 淘汰上限）：默认只渲染最近若干条，搜索时覆盖更早的记录
-  const history = useLiveQuery(
-    () => db.history.orderBy('timestamp').reverse().limit(MAX_HISTORY).toArray(),
-    [open]
-  );
+  const history = useLiveQuery(() => loadHistory(), [open]);
   const { toast } = useToast();
   const [confirmClear, setConfirmClear] = useState(false);
   const [query, setQuery] = useState('');

@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { copyToClipboard } from '@/lib/clipboard';
 import { Header } from '@/components/header';
+import type { LiveChannel } from '@/lib/types';
 // 播放器（artplayer + hls.js）按需加载：拆出独立 chunk，不占首屏 First Load JS
 import dynamic from 'next/dynamic';
 const LivePlayer = dynamic(() => import('@/components/live-player').then((m) => m.LivePlayer), {
@@ -23,6 +24,18 @@ import { useAuth } from '@/components/auth';
 import { allLiveSources, useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { SmartImage } from '@/components/smart-image';
+
+function isLiveChannel(value: unknown): value is LiveChannel {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const channel = value as Record<string, unknown>;
+  return typeof channel.id === 'string' &&
+    typeof channel.name === 'string' &&
+    typeof channel.url === 'string' &&
+    channel.url.length > 0 &&
+    ['logo', 'group', 'tvgId', 'rawName'].every(
+      (key) => channel[key] === undefined || typeof channel[key] === 'string'
+    );
+}
 
 /**
  * 直播页：左侧播放器 + 频道信息 + 节目单；右侧频道侧栏。
@@ -87,7 +100,18 @@ function LiveContent() {
         failed++;
         continue;
       }
-      for (const c of result.value.channels) {
+      const response: unknown = result.value;
+      const rawChannels =
+        response && typeof response === 'object' && !Array.isArray(response)
+          ? (response as Record<string, unknown>).channels
+          : undefined;
+      if (!Array.isArray(rawChannels)) {
+        failed++;
+        continue;
+      }
+      for (const candidate of rawChannels) {
+        if (!isLiveChannel(candidate)) continue;
+        const c = candidate;
         if (seen.has(c.url)) continue;
         seen.add(c.url);
         list.push({ ...c, epg: source.epg, sourceUrl: source.url });
@@ -112,7 +136,7 @@ function LiveContent() {
       group: searchParams.get('group') || undefined,
       tvgId: searchParams.get('tvgId') || undefined,
       epg: searchParams.get('epg') || undefined,
-    } as LiveChannelItem;
+    };
   }, [channels, currentUrl, searchParams]);
 
   useEffect(() => {

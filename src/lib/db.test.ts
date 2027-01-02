@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readLiveRows, readSearchRows } = vi.hoisted(() => ({
+const { readLiveRows, readSearchRows, readHistoryRows } = vi.hoisted(() => ({
   readLiveRows: vi.fn(),
   readSearchRows: vi.fn(),
+  readHistoryRows: vi.fn(),
 }));
 
 vi.mock('dexie', () => ({
@@ -15,17 +16,49 @@ vi.mock('dexie', () => ({
         }),
       }),
     };
+    history = {
+      orderBy: () => ({
+        reverse: () => ({
+          limit: () => ({ toArray: readHistoryRows }),
+        }),
+      }),
+    };
     version() { return this; }
     stores() { return this; }
   },
 }));
 
-import { loadLiveProbeResults, loadSearchHistory } from './db';
+import { loadHistory, loadLiveProbeResults, loadSearchHistory } from './db';
 
 describe('IndexedDB cached reads', () => {
   beforeEach(() => {
     readLiveRows.mockReset().mockResolvedValue([]);
     readSearchRows.mockReset().mockResolvedValue([]);
+    readHistoryRows.mockReset().mockResolvedValue([]);
+  });
+
+  it('keeps valid history rows and ignores malformed IndexedDB records', async () => {
+    const valid = {
+      id: 'source_video',
+      sourceKey: 'source',
+      vodId: 'video',
+      title: '有效记录',
+      episodeIndex: 0,
+      totalEpisodes: 1,
+      playbackPosition: 20,
+      duration: 100,
+      timestamp: 10,
+    };
+    readHistoryRows.mockResolvedValueOnce([
+      valid,
+      { ...valid, title: 12 },
+      { ...valid, timestamp: Number.NaN },
+      null,
+    ]);
+
+    await expect(loadHistory()).resolves.toEqual([valid]);
+    readHistoryRows.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+    await expect(loadHistory()).resolves.toEqual([]);
   });
 
   it('keeps valid live probe rows and drops malformed rows', async () => {

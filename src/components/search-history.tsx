@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { addSearchHistory, clearSearchHistory, loadSearchHistory, removeSearchHistory, restoreSearchHistory } from '@/lib/db';
+import {
+  addSearchHistory,
+  clearSearchHistory,
+  isSearchHistoryEntry,
+  loadSearchHistory,
+  removeSearchHistory,
+  restoreSearchHistory,
+} from '@/lib/db';
 import { cn } from '@/lib/utils';
 import { useToast } from './toast';
 import { Icon } from './icon';
@@ -24,7 +31,7 @@ export function useSearchHistory(input: string) {
   });
 
   const matches = useMemo(() => {
-    const all = history.data ?? [];
+    const all = Array.isArray(history.data) ? history.data.filter(isSearchHistoryEntry) : [];
     const keyword = input.trim().toLowerCase();
     return keyword ? all.filter((h) => h.text.toLowerCase().includes(keyword)) : all;
   }, [history.data, input]);
