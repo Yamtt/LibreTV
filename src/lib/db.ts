@@ -197,10 +197,51 @@ export async function restoreSearchHistory(entries: SearchHistoryEntry[]): Promi
 // —— 直播测活缓存（TTL 过滤由调用方负责，本层只管存取） ——
 
 export async function loadLiveProbeResults(): Promise<Record<string, LiveProbeEntry>> {
-  const rows = await db.liveProbe.toArray();
   const out: Record<string, LiveProbeEntry> = {};
-  for (const r of rows) out[r.url] = r;
+  try {
+    const rows: unknown = await db.liveProbe.toArray();
+    if (!Array.isArray(rows)) return out;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const value = row as Record<string, unknown>;
+      const entry = value as Partial<LiveProbeEntry>;
+      if (
+        typeof value.url !== 'string' ||
+        typeof entry.ok !== 'boolean' ||
+        typeof entry.timestamp !== 'number' ||
+        !Number.isFinite(entry.timestamp) ||
+        (entry.ms !== undefined && (typeof entry.ms !== 'number' || !Number.isFinite(entry.ms))) ||
+        (entry.level !== undefined && entry.level !== 'segment' && entry.level !== 'manifest' && entry.level !== 'head') ||
+        (entry.error !== undefined && typeof entry.error !== 'string') ||
+        (entry.codec !== undefined && typeof entry.codec !== 'string') ||
+        (entry.timedOut !== undefined && typeof entry.timedOut !== 'boolean') ||
+        (entry.kbps !== undefined && (typeof entry.kbps !== 'number' || !Number.isFinite(entry.kbps)))
+      ) continue;
+      out[value.url] = entry as LiveProbeEntry;
+    }
+  } catch {
+    // IndexedDB may be unavailable, blocked, or contain records from a broken prior version.
+  }
   return out;
+}
+
+/** Load only well-formed search history; unavailable IndexedDB behaves like an empty history. */
+export async function loadSearchHistory(): Promise<SearchHistoryEntry[]> {
+  try {
+    const rows: unknown = await db.searchHistory.orderBy('timestamp').reverse().limit(MAX_SEARCH_HISTORY).toArray();
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((row): row is SearchHistoryEntry =>
+      row !== null &&
+      typeof row === 'object' &&
+      !Array.isArray(row) &&
+      typeof (row as Record<string, unknown>).text === 'string' &&
+      typeof (row as Record<string, unknown>).timestamp === 'number' &&
+      Number.isFinite((row as Record<string, unknown>).timestamp)
+    );
+  } catch {
+    // Search history is optional and must not break the page when IndexedDB reads fail.
+    return [];
+  }
 }
 
 export async function saveLiveProbeResults(entries: Record<string, LiveProbeEntry>): Promise<void> {

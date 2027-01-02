@@ -324,6 +324,199 @@ function nextCustomKey(apiList: SourceConfig[]): string {
   return `custom_${i}`;
 }
 
+type PersistedRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is PersistedRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function validSource(value: unknown): value is SourceConfig {
+  if (!isRecord(value) || typeof value.key !== 'string' || typeof value.name !== 'string' || typeof value.url !== 'string') {
+    return false;
+  }
+  return (value.detail === undefined || typeof value.detail === 'string') &&
+    (value.isAdult === undefined || typeof value.isAdult === 'boolean');
+}
+
+function validLiveSubscription(
+  value: unknown
+): value is Pick<LiveSubscription, 'url'> & Partial<Omit<LiveSubscription, 'url'>> & { fromSubscription?: unknown } {
+  if (!isRecord(value) || typeof value.url !== 'string') return false;
+  const owners = value.fromSubscriptions ?? (
+    typeof value.fromSubscription === 'string' ? [value.fromSubscription] : []
+  );
+  return (value.name === undefined || typeof value.name === 'string') &&
+    (value.epg === undefined || typeof value.epg === 'string') &&
+    (value.lastSync === undefined || isFiniteNumber(value.lastSync)) &&
+    Array.isArray(owners) && owners.every((owner) => typeof owner === 'string');
+}
+
+function sanitizeLiveSubscription(value: unknown): LiveSubscription | null {
+  if (!validLiveSubscription(value)) return null;
+  const owners = value.fromSubscriptions ?? (
+    typeof value.fromSubscription === 'string' ? [value.fromSubscription] : []
+  );
+  return {
+    url: value.url,
+    ...(typeof value.name === 'string' ? { name: value.name } : {}),
+    ...(typeof value.epg === 'string' ? { epg: value.epg } : {}),
+    ...(isFiniteNumber(value.lastSync) ? { lastSync: value.lastSync } : {}),
+    fromSubscriptions: owners,
+  };
+}
+
+function sanitizeSourceSubscription(value: unknown): SourceSubscription | null {
+  if (!isRecord(value) || typeof value.url !== 'string') return null;
+  if (value.name !== undefined && typeof value.name !== 'string') return null;
+  if (value.lastSync !== undefined && !isFiniteNumber(value.lastSync)) return null;
+  if (value.lastStatus !== undefined && value.lastStatus !== 'ok' && value.lastStatus !== 'error') return null;
+  if (value.lastError !== undefined && typeof value.lastError !== 'string') return null;
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean') return null;
+  if (value.refreshDays !== undefined && !isFiniteNumber(value.refreshDays)) return null;
+  if (value.failStreak !== undefined && !isFiniteNumber(value.failStreak)) return null;
+  let lastCounts: SubscriptionSyncCounts | undefined;
+  if (value.lastCounts !== undefined) {
+    if (!isRecord(value.lastCounts) || !isFiniteNumber(value.lastCounts.vod) || !isFiniteNumber(value.lastCounts.live)) return null;
+    lastCounts = { vod: value.lastCounts.vod, live: value.lastCounts.live };
+  }
+  return {
+    url: value.url,
+    ...(typeof value.name === 'string' ? { name: value.name } : {}),
+    ...(isFiniteNumber(value.lastSync) ? { lastSync: value.lastSync } : {}),
+    ...(value.lastStatus === 'ok' || value.lastStatus === 'error' ? { lastStatus: value.lastStatus } : {}),
+    ...(typeof value.lastError === 'string' ? { lastError: value.lastError } : {}),
+    ...(lastCounts ? { lastCounts } : {}),
+    ...(typeof value.enabled === 'boolean' ? { enabled: value.enabled } : {}),
+    ...(isFiniteNumber(value.refreshDays) ? { refreshDays: value.refreshDays } : {}),
+    ...(isFiniteNumber(value.failStreak) ? { failStreak: value.failStreak } : {}),
+  };
+}
+
+function sanitizeLiveRecent(value: unknown): LiveRecentEntry | null {
+  if (!isRecord(value) || typeof value.url !== 'string' || typeof value.name !== 'string' || !isFiniteNumber(value.timestamp)) {
+    return null;
+  }
+  const optionalFields = ['logo', 'group', 'tvgId', 'epg', 'sourceUrl'] as const;
+  if (optionalFields.some((key) => value[key] !== undefined && typeof value[key] !== 'string')) return null;
+  return {
+    url: value.url,
+    name: value.name,
+    timestamp: value.timestamp,
+    ...(typeof value.logo === 'string' ? { logo: value.logo } : {}),
+    ...(typeof value.group === 'string' ? { group: value.group } : {}),
+    ...(typeof value.tvgId === 'string' ? { tvgId: value.tvgId } : {}),
+    ...(typeof value.epg === 'string' ? { epg: value.epg } : {}),
+    ...(typeof value.sourceUrl === 'string' ? { sourceUrl: value.sourceUrl } : {}),
+  };
+}
+
+function isLiveProbeEntry(value: unknown): value is LiveProbeEntry {
+  return isRecord(value) && typeof value.ok === 'boolean' && isFiniteNumber(value.timestamp) &&
+    (value.ms === undefined || isFiniteNumber(value.ms)) &&
+    (value.level === undefined || value.level === 'segment' || value.level === 'manifest' || value.level === 'head') &&
+    (value.error === undefined || typeof value.error === 'string') &&
+    (value.codec === undefined || typeof value.codec === 'string') &&
+    (value.timedOut === undefined || typeof value.timedOut === 'boolean') &&
+    (value.kbps === undefined || isFiniteNumber(value.kbps));
+}
+
+function sanitizeRecord<T>(value: unknown, isValid: (entry: unknown) => entry is T): Record<string, T> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => isValid(entry))) as Record<string, T>;
+}
+
+/** Rehydrate only validated persisted fields; malformed values must not replace usable defaults. */
+function sanitizePersistedState(raw: unknown, current: AppState): Partial<AppState> {
+  if (!isRecord(raw)) return {};
+  const state: Partial<AppState> = {};
+  const arrayField = <T>(key: keyof AppState, isValid: (value: unknown) => value is T): T[] | undefined => {
+    if (!Object.hasOwn(raw, key)) return undefined;
+    return Array.isArray(raw[key]) ? raw[key].filter(isValid) : [];
+  };
+  const stringArrayFields = ['selectedKeys', 'envKeysSeen', 'liveEnvKeysSeen', 'liveSelectedUrls', 'liveFavorites', 'envSubsSeen'] as const;
+  for (const key of stringArrayFields) {
+    const items = arrayField(key, (value): value is string => typeof value === 'string');
+    if (items) Object.assign(state, { [key]: items });
+    else if (Object.hasOwn(raw, key)) Object.assign(state, { [key]: [] });
+  }
+  const customAPIs = arrayField('customAPIs', validSource);
+  if (customAPIs) state.customAPIs = customAPIs;
+  else if (Object.hasOwn(raw, 'customAPIs')) state.customAPIs = [];
+
+  if (Object.hasOwn(raw, 'subscriptions')) {
+    state.subscriptions = Array.isArray(raw.subscriptions)
+      ? raw.subscriptions.map(sanitizeSourceSubscription).filter((s): s is SourceSubscription => s !== null)
+      : [];
+  }
+  if (Object.hasOwn(raw, 'liveSubscriptions')) {
+    state.liveSubscriptions = Array.isArray(raw.liveSubscriptions)
+      ? raw.liveSubscriptions.map(sanitizeLiveSubscription).filter((s): s is LiveSubscription => s !== null)
+      : [];
+  }
+  if (Object.hasOwn(raw, 'liveRecent')) {
+    state.liveRecent = Array.isArray(raw.liveRecent)
+      ? raw.liveRecent.map(sanitizeLiveRecent).filter((entry): entry is LiveRecentEntry => entry !== null)
+      : [];
+  }
+  if (Object.hasOwn(raw, 'liveProbeResults')) {
+    state.liveProbeResults = sanitizeRecord(raw.liveProbeResults, isLiveProbeEntry);
+  }
+  if (Object.hasOwn(raw, 'sourceHealth')) {
+    state.sourceHealth = sanitizeRecord(raw.sourceHealth, (value): value is SourceHealthEntry =>
+      isRecord(value) && typeof value.ok === 'boolean' && isFiniteNumber(value.failStreak) &&
+      isFiniteNumber(value.timestamp) && (value.ms === undefined || isFiniteNumber(value.ms)) &&
+      (value.error === undefined || typeof value.error === 'string') &&
+      (value.timedOut === undefined || typeof value.timedOut === 'boolean') &&
+      (value.disabledUntil === undefined || isFiniteNumber(value.disabledUntil)) &&
+      (value.disableCount === undefined || isFiniteNumber(value.disableCount)) &&
+      (value.permanent === undefined || typeof value.permanent === 'boolean')
+    );
+  }
+  if (Object.hasOwn(raw, 'qualityMap')) {
+    state.qualityMap = sanitizeRecord(raw.qualityMap, (value): value is QualityEntry =>
+      isRecord(value) && (value.from === 'play' || value.from === 'probe') && isFiniteNumber(value.timestamp) &&
+      (value.height === undefined || isFiniteNumber(value.height)) &&
+      (value.error === undefined || typeof value.error === 'string')
+    );
+  }
+  if (Object.hasOwn(raw, 'skipMarks')) {
+    state.skipMarks = migrateSkipMarks(raw.skipMarks);
+  }
+  if (Object.hasOwn(raw, 'doubanCategories')) {
+    state.doubanCategories = normalizeDoubanCategories(raw.doubanCategories);
+  }
+
+  const booleans = [
+    'yellowFilter', 'adFilter', 'doubanEnabled', 'recommendSourceTouched', 'autoplayNext',
+    'volumeBoost', 'miniProgressBar', 'autoSkipSegments', 'imageProxyModeTouched',
+  ] as const;
+  for (const key of booleans) {
+    if (Object.hasOwn(raw, key)) Object.assign(state, { [key]: typeof raw[key] === 'boolean' ? raw[key] : current[key] });
+  }
+  if (Object.hasOwn(raw, 'recommendSource')) {
+    const value = raw.recommendSource;
+    state.recommendSource = value === 'douban' || value === 'bangumi' || value === 'hot-list'
+      ? value : current.recommendSource;
+  }
+  if (Object.hasOwn(raw, 'imageProxyMode')) {
+    const value = raw.imageProxyMode;
+    state.imageProxyMode = value === 'direct' || value === 'proxy' || value === 'custom'
+      ? value : current.imageProxyMode;
+  }
+  if (Object.hasOwn(raw, 'customImageProxy')) {
+    state.customImageProxy = optionalString(raw.customImageProxy) ?? current.customImageProxy;
+  }
+  return state;
+}
+
 /**
  * 节流写入的 localStorage 包装已抽至 persist-storage.ts（db.ts 的 importConfig
  * 需要在直接写盘前 flush 缓冲，而运行时依赖方向是 store → db，不能反向引用）。
@@ -882,9 +1075,13 @@ export const useAppStore = create<AppState>()(
       // 此前未声明 version 的存量数据会被视为 v0 并走 migrate 补齐。
       version: 9,
       migrate: (persisted, version) => {
-        const state = { ...((persisted ?? {}) as Partial<AppState>) };
+        const state = { ...(isRecord(persisted) ? persisted : {}) } as Partial<AppState>;
         if (!Array.isArray(state.liveRecent)) state.liveRecent = [];
+        else state.liveRecent = state.liveRecent.map(sanitizeLiveRecent).filter((entry): entry is LiveRecentEntry => entry !== null);
         if (!Array.isArray(state.liveSubscriptions)) state.liveSubscriptions = [];
+        else state.liveSubscriptions = state.liveSubscriptions
+          .map(sanitizeLiveSubscription)
+          .filter((entry): entry is LiveSubscription => entry !== null);
 
         // v3 的片头/片尾双标记 → v4 的 segments（纯函数，脏数据在内部丢弃）
         state.skipMarks = migrateSkipMarks(
@@ -974,6 +1171,10 @@ export const useAppStore = create<AppState>()(
       // 一旦首屏渲染依赖持久化状态就会与 SSR 输出不一致。
       // 改为由 Providers 在挂载后手动 rehydrate。
       skipHydration: true,
+      merge: (persisted, current) => ({
+        ...current,
+        ...sanitizePersistedState(persisted, current),
+      }),
     }
   )
 );
