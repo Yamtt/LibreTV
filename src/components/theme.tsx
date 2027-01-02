@@ -10,6 +10,19 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 export type ThemeChoice = 'light' | 'dark' | 'system';
 const STORAGE_KEY = 'libretv-theme';
 
+function isThemeChoice(value: unknown): value is ThemeChoice {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
+function readThemeChoice(): ThemeChoice {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return isThemeChoice(stored) ? stored : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
 interface ThemeContextValue {
   theme: ThemeChoice;
   resolved: 'light' | 'dark';
@@ -41,13 +54,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [resolved, setResolved] = useState<'light' | 'dark'>('dark');
 
   useEffect(() => {
-    const stored = (localStorage.getItem(STORAGE_KEY) as ThemeChoice | null) || 'dark';
+    const stored = readThemeChoice();
     setThemeState(stored);
     setResolved(apply(stored));
 
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
-      const current = (localStorage.getItem(STORAGE_KEY) as ThemeChoice | null) || 'dark';
+      const current = readThemeChoice();
       if (current === 'system') {
         setResolved(apply('system'));
       }
@@ -57,9 +70,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setTheme = useCallback((t: ThemeChoice) => {
-    localStorage.setItem(STORAGE_KEY, t);
-    setThemeState(t);
-    setResolved(apply(t));
+    const choice = isThemeChoice(t) ? t : 'dark';
+    try {
+      localStorage.setItem(STORAGE_KEY, choice);
+    } catch {
+      // Theme changes still apply for the current session if storage is unavailable.
+    }
+    setThemeState(choice);
+    setResolved(apply(choice));
   }, []);
 
   return <ThemeContext.Provider value={{ theme, resolved, setTheme }}>{children}</ThemeContext.Provider>;

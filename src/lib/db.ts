@@ -169,6 +169,32 @@ export async function clearProgress(sourceKey: string, vodId: string, episodeInd
   await db.progress.delete(progressKeyOf(sourceKey, vodId, episodeIndex));
 }
 
+export function isHistoryEntry(value: unknown): value is HistoryEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.id === 'string' &&
+    typeof entry.sourceKey === 'string' &&
+    typeof entry.vodId === 'string' &&
+    typeof entry.title === 'string' &&
+    typeof entry.episodeIndex === 'number' && Number.isFinite(entry.episodeIndex) &&
+    typeof entry.totalEpisodes === 'number' && Number.isFinite(entry.totalEpisodes) &&
+    typeof entry.playbackPosition === 'number' && Number.isFinite(entry.playbackPosition) &&
+    typeof entry.duration === 'number' && Number.isFinite(entry.duration) &&
+    typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) &&
+    (entry.sourceUrl === undefined || typeof entry.sourceUrl === 'string') &&
+    (entry.pic === undefined || typeof entry.pic === 'string');
+}
+
+/** Load only well-formed history; unavailable or corrupt IndexedDB behaves like an empty history. */
+export async function loadHistory(): Promise<HistoryEntry[]> {
+  try {
+    const rows: unknown = await db.history.orderBy('timestamp').reverse().limit(MAX_HISTORY).toArray();
+    return Array.isArray(rows) ? rows.filter(isHistoryEntry) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function addSearchHistory(text: string): Promise<void> {
   const t = text.trim().slice(0, 50);
   if (!t) return;
@@ -229,19 +255,19 @@ export async function loadLiveProbeResults(): Promise<Record<string, LiveProbeEn
 export async function loadSearchHistory(): Promise<SearchHistoryEntry[]> {
   try {
     const rows: unknown = await db.searchHistory.orderBy('timestamp').reverse().limit(MAX_SEARCH_HISTORY).toArray();
-    if (!Array.isArray(rows)) return [];
-    return rows.filter((row): row is SearchHistoryEntry =>
-      row !== null &&
-      typeof row === 'object' &&
-      !Array.isArray(row) &&
-      typeof (row as Record<string, unknown>).text === 'string' &&
-      typeof (row as Record<string, unknown>).timestamp === 'number' &&
-      Number.isFinite((row as Record<string, unknown>).timestamp)
-    );
+    return Array.isArray(rows) ? rows.filter(isSearchHistoryEntry) : [];
   } catch {
     // Search history is optional and must not break the page when IndexedDB reads fail.
     return [];
   }
+}
+
+export function isSearchHistoryEntry(value: unknown): value is SearchHistoryEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.text === 'string' &&
+    typeof entry.timestamp === 'number' &&
+    Number.isFinite(entry.timestamp);
 }
 
 export async function saveLiveProbeResults(entries: Record<string, LiveProbeEntry>): Promise<void> {

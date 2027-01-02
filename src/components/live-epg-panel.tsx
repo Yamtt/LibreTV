@@ -19,6 +19,16 @@ function fmtTime(ms: number): string {
   return `${hh}:${mm}`;
 }
 
+function isEpgProgram(value: unknown): value is EpgProgram {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const program = value as Record<string, unknown>;
+  return typeof program.channelId === 'string' &&
+    typeof program.start === 'number' && Number.isFinite(program.start) &&
+    typeof program.stop === 'number' && Number.isFinite(program.stop) &&
+    typeof program.title === 'string' &&
+    (program.desc === undefined || typeof program.desc === 'string');
+}
+
 export function LiveEpgPanel({ epgUrl, tvgId }: { epgUrl?: string; tvgId?: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [expandedDesc, setExpandedDesc] = useState(false);
@@ -60,10 +70,17 @@ export function LiveEpgPanel({ epgUrl, tvgId }: { epgUrl?: string; tvgId?: strin
   }
 
   const data = epgQuery.data;
-  const current = data?.current;
-  const upcoming: EpgProgram[] = (data?.programs ?? []).filter((p) => p.start > now).slice(0, 5);
+  const current = isEpgProgram(data?.current) ? data.current : undefined;
+  const upcoming: EpgProgram[] = (Array.isArray(data?.programs) ? data.programs : [])
+    .filter(isEpgProgram)
+    .filter((p) => p.start > now)
+    .slice(0, 5);
 
-  const progress = current ? Math.min(100, Math.max(0, ((now - current.start) / (current.stop - current.start)) * 100)) : 0;
+  const duration = current ? current.stop - current.start : 0;
+  const progress =
+    current && duration > 0
+      ? Math.min(100, Math.max(0, ((now - current.start) / duration) * 100))
+      : 0;
 
   return (
     <div className="space-y-3">

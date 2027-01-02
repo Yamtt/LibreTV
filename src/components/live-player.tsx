@@ -174,7 +174,10 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, manifestData) => {
         // H.265 检测：大量国内 IPTV 源为 HEVC 编码，Chromium 内核通常无法软解
-        const videoCodecs = (manifestData.levels || []).map((l) => l.videoCodec || '').join(',');
+        const levels = Array.isArray(manifestData.levels) ? manifestData.levels : [];
+        const videoCodecs = levels
+          .map((level) => (typeof level?.videoCodec === 'string' ? level.videoCodec : ''))
+          .join(',');
         if (/hvc1|hev1|hevc/i.test(videoCodecs)) {
           const support = video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"');
           if (!support) {
@@ -328,7 +331,11 @@ export function LivePlayer({ url, title, onPrevChannel, onNextChannel, volumeBoo
       airplay: true,
       theme: '#2563eb',
       controls,
-      lang: navigator.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en',
+      lang: (typeof navigator.language === 'string' ? navigator.language : '')
+        .toLowerCase()
+        .startsWith('zh')
+        ? 'zh-cn'
+        : 'en',
       moreVideoAttr: { playsInline: true },
       customType: {
         m3u8: (video: HTMLVideoElement) => {
